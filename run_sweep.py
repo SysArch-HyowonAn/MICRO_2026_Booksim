@@ -51,11 +51,31 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
-
 from experiments_loader import load_experiments
+
+np = None
+plt = None
+ticker = None
+
+
+def ensure_plot_deps():
+    """Import plotting dependencies only when the plot subcommand is used."""
+    global np, plt, ticker
+    if np is not None and plt is not None and ticker is not None:
+        return
+    try:
+        import numpy as _np
+        import matplotlib.pyplot as _plt
+        import matplotlib.ticker as _ticker
+    except ModuleNotFoundError as exc:
+        missing = exc.name or "plot dependency"
+        raise SystemExit(
+            f"plot subcommand requires '{missing}'. "
+            "Install the plotting dependencies or use the 'run' subcommand only."
+        ) from exc
+    np = _np
+    plt = _plt
+    ticker = _ticker
 
 # ── Topology / bandwidth tables loaded from experiments.csv ──────────────────
 
@@ -189,7 +209,14 @@ def run_sweep(booksim: str, sweep_sh: str, config_path: str,
               output_path: str, initial_step: str = "0.05",
               minimum_step: str = "0.0002", dry_run: bool = False) -> bool:
     """Execute sweep.sh and save combined stdout to output_path."""
-    cmd = ["sh", sweep_sh, booksim, config_path]
+    with open(sweep_sh, "r", newline="") as f:
+        sweep_text = f.read().replace("\r\n", "\n")
+
+    with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, newline="\n") as tf:
+        tf.write(sweep_text)
+        temp_sweep = tf.name
+
+    cmd = ["sh", temp_sweep, booksim, config_path]
     if dry_run:
         print(f"  [DRY] {' '.join(cmd)}")
         print(f"        → {output_path}")
@@ -198,13 +225,19 @@ def run_sweep(booksim: str, sweep_sh: str, config_path: str,
     env["initial_step"] = initial_step
     env["minimum_step"] = minimum_step
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    proc = subprocess.run(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, env=env,
-    )
-    with open(output_path, "w") as f:
-        f.write(proc.stdout)
-    return "SWEEP: Parameter sweep complete." in proc.stdout
+    try:
+        proc = subprocess.run(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, env=env,
+        )
+        with open(output_path, "w") as f:
+            f.write(proc.stdout)
+        return "SWEEP: Parameter sweep complete." in proc.stdout
+    finally:
+        try:
+            os.unlink(temp_sweep)
+        except OSError:
+            pass
 
 
 # ── Parse sweep log (same logic as plot_sweep.py) ────────────────────────────
@@ -413,6 +446,8 @@ def cmd_run(args) -> None:
 # ── PLOT subcommand ───────────────────────────────────────────────────────────
 
 def cmd_plot(args) -> None:
+    ensure_plot_deps()
+
     mcfg = METRIC_CONFIG[args.metric]
     col  = mcfg["col"]
 
