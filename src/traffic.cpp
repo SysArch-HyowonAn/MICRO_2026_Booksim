@@ -175,6 +175,8 @@ TrafficPattern * TrafficPattern::New(string const & pattern, int nodes,
     }
   } else if(pattern_name == "gpu") {
     result = new GPUTrafficPattern(nodes, config);
+  } else if(pattern_name == "hbmnet_all") {
+    result = new HBMNetAllToAllTrafficPattern(nodes, config);
   } else if(pattern_name == "hotspot") {
     if(params.empty()) {
       params.push_back("-1");
@@ -282,7 +284,7 @@ int ShuffleTrafficPattern::dest(int source)
 }
 
 DigitPermutationTrafficPattern::DigitPermutationTrafficPattern(int nodes, int k,
-							       int n, int xr)
+						       int n, int xr)
   : PermutationTrafficPattern(nodes), _k(k), _n(n), _xr(xr)
 {
   
@@ -331,7 +333,7 @@ int NeighborTrafficPattern::dest(int source)
 }
 
 RandomPermutationTrafficPattern::RandomPermutationTrafficPattern(int nodes, 
-								 int seed)
+							 int seed)
   : TrafficPattern(nodes)
 {
   _dest.resize(nodes);
@@ -552,19 +554,121 @@ int HotSpotTrafficPattern::dest(int source)
 GPUTrafficPattern::GPUTrafficPattern(int nodes, Configuration const * const config)
    : TrafficPattern(nodes)
 {
-  int P = config->GetInt("num_xbars");
-  int H = config->GetInt("hbm_per_side");
-  int K = P * H * 2;
-  _num_sms = config->GetInt("sm_per_xbar") * P;
-  _num_l2_slices = config->GetInt("l2_per_hbm") * K;
+  _P = config->GetInt("num_xbars");
+  _H = config->GetInt("hbm_per_side");
+  _K = _P * _H * 2;
+  _sm_per_xbar = config->GetInt("sm_per_xbar");
+  _l2_per_hbm = config->GetInt("l2_per_hbm");
+  _num_sms = _sm_per_xbar * _P;
+  _num_l2_slices = _l2_per_hbm * _K;
+
+  _remote_only = config->GetInt("remote_only");
 }
 
 int GPUTrafficPattern::dest(int source)
 {
-    // If source is an L2 slice, no requests are generated
-    if (source >= _num_sms) {
-      return -1; // Special value to indicate no request
+  if (source >= _num_sms) {
+      return -1;
+  }
+
+  if (_remote_only) {
+    // SM belongs to partition cur_partition (0..P-1).
+    // Select an L2 slice that does NOT belong to this partition.
+    //
+    // HBM stack h belongs to partition: (h % (K/2)) / H
+    // Each partition owns H*2 HBM stacks and H*2*_l2_per_hbm L2 slices.
+    // Remote L2 slices = total - local = _num_l2_slices - H*2*_l2_per_hbm.
+    int cur_partition = source / _sm_per_xbar;
+    int local_l2 = _H * 2 * _l2_per_hbm;
+    int remote_l2 = _num_l2_slices - local_l2;
+    assert(remote_l2 > 0);
+
+    // Pick a random index among remote L2 slices
+    int idx = RandomInt(remote_l2 - 1);
+
+    // Map idx to an actual L2 node by skipping local-partition slices
+    for (int h = 0; h < _K; h++) {
+      int part = (h % (_K / 2)) / _H;
+      if (part == cur_partition) continue;
+      if (idx < _l2_per_hbm)
+        return _num_sms + h * _l2_per_hbm + idx;
+      idx -= _l2_per_hbm;
     }
-    
+    assert(false);
+    return -1;
+  }
+  else {
     return _num_sms + RandomInt(_num_l2_slices - 1);
+  }
+}
+
+HBMNetAllToAllTrafficPattern::HBMNetAllToAllTrafficPattern(int nodes, Configuration const * const config)
+  : TrafficPattern(nodes)
+{
+  _P = config->GetInt("num_xbars");
+  _H = config->GetInt("hbm_per_side");
+  _K = _P * _H * 2;
+  _sm_per_xbar = config->GetInt("sm_per_xbar");
+  _l2_per_hbm = config->GetInt("l2_per_hbm");
+  _num_sms = _sm_per_xbar * _P;
+  _num_l2_slices = _l2_per_hbm * _K;
+}
+
+int HBMNetAllToAllTrafficPattern::_SMXbar(int source) const
+{
+  assert((source >= 0) && (source < _num_sms));
+  return source / _sm_per_xbar;
+}
+
+int HBMNetAllToAllTrafficPattern::_L2HBM(int source) const
+{
+  assert((source >= _num_sms) && (source < (_num_sms + _num_l2_slices)));
+  return (source - _num_sms) / _l2_per_hbm;
+}
+
+int HBMNetAllToAllTrafficPattern::dest(int source)
+{
+  assert((source >= 0) && (source < _nodes));
+
+  if(source < _num_sms) {
+    int const local_xbar = _SMXbar(source);
+    int const remote_sms = _num_sms - _sm_per_xbar;
+    int const total_choices = _num_l2_slices + remote_sms;
+    assert(total_choices > 0);
+
+    int idx = RandomInt(total_choices - 1);
+    if(idx < _num_l2_slices) {
+      return _num_sms + idx;
+    }
+    idx -= _num_l2_slices;
+    for(int x = 0; x < _P; ++x) {
+      if(x == local_xbar) continue;
+      if(idx < _sm_per_xbar) {
+        return x * _sm_per_xbar + idx;
+      }
+      idx -= _sm_per_xbar;
+    }
+    assert(false);
+    return -1;
+  }
+
+  int const local_hbm = _L2HBM(source);
+  int const remote_l2 = _num_l2_slices - _l2_per_hbm;
+  int const total_choices = _num_sms + remote_l2;
+  assert(total_choices > 0);
+
+  int idx = RandomInt(total_choices - 1);
+  if(idx < _num_sms) {
+    return idx;
+  }
+  idx -= _num_sms;
+  for(int h = 0; h < _K; ++h) {
+    if(h == local_hbm) continue;
+    if(idx < _l2_per_hbm) {
+      return _num_sms + h * _l2_per_hbm + idx;
+    }
+    idx -= _l2_per_hbm;
+  }
+  assert(false);
+  return -1;
 }
