@@ -31,6 +31,12 @@ STRUCTURE_TO_BW = {
     "Rubin_Ultra": "Final_Rubin",
 }
 
+BANDWIDTH_ALIASES = {
+    "Final": "B200+HBM3e",
+    "Final_Rotate": "B200+HBM3e",
+    "Final_Rubin": "Rubin_Ultra+HBM4",
+}
+
 SCENARIOS = {
     "GPU-HBM": {
         "traffic": "gpu",
@@ -136,7 +142,8 @@ def structure_overrides(name: str) -> dict[str, str]:
 
 
 def bandwidth_overrides(name: str) -> dict[str, str]:
-    bw = BANDWIDTHS[name]
+    resolved_name = name if name in BANDWIDTHS else BANDWIDTH_ALIASES.get(name, name)
+    bw = BANDWIDTHS[resolved_name]
     return {
         "l2_per_hbm": str(bw["l2_per_hbm"]),
         "xbar_xbar_bandwidth": str(round(bw["gpu_gpu"] * PORTS_PER_UNIT)),

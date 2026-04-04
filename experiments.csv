@@ -8,6 +8,9 @@ Rubin_Ultra	4	16	112
 Bandwidth	GPU-to-GPU	GPU-to-HBM	HBM-to-HBM	TSV	L2_per_HBM
 B200+HBM3e	10	1	1	1	32
 Rubin_Ultra+HBM4	10	2	2	2	64
+Final	4	1.4	1.7	2.1	32
+Final_Rotate	3.4	1.4	1.7	2.1	32
+Final_Rubin	4	1.4	1.7	2.1	64
 Shoreline_1x	10	3.33	3.89	3.33	64
 Shoreline_1.5x	10	3.33	3.89	5	64
 Shoreline_2x	10	3.33	3.89	6.67	64
