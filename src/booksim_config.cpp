@@ -189,6 +189,7 @@ BookSimConfig::BookSimConfig( )
   _int_map["max_outstanding_requests"] = 0; // 0 = unlimited
 
   // Use read/write request reply scheme
+  _int_map["remote_only"] = 0;
   _int_map["use_read_write"] = 0;
   AddStrField("use_read_write", ""); // workaraound to allow for vector specification
   _float_map["write_fraction"] = 0.5;
@@ -332,7 +333,7 @@ BookSimConfig::BookSimConfig( )
   //==================HBMNet AccelSim options====================
   _int_map["num_xbars"] = 2;       // P: number of Xbar routers
   _int_map["hbm_per_side"] = 2;    // H: HBM stacks per side per Xbar
-  // MC router links (miss path: Xbar → MC → HBM)
+  // MC router links (miss path: Xbar ??MC ??HBM)
   _int_map["xbar_mc_latency"] = 115;
   _int_map["xbar_mc_bandwidth"] = 7;
   _int_map["mc_hbm_latency"] = 35;
